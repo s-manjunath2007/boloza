@@ -142,14 +142,16 @@ export async function nearbyPlaces(lat: number, lng: number, radius = 200): Prom
   if (hit) return hit;
   // One cheap tag filter per kind (regex-on-key filters are slow on public instances).
   const around = `(around:${radius},${la},${ln})`;
-  const parts = ["amenity", "public_transport", "railway", "leisure", "tourism", "historic", "shop"].map((k) => `node${around}[name][${k}];way${around}[name][${k}];`);
-  const q = `[out:json][timeout:8];(${parts.join("")}node${around}[name][highway=bus_stop];);out center 40;`;
+  // Named nodes only: way geometry ("out center") is several times slower on busy public
+  // instances, and nearby landmarks are almost always mapped as points.
+  const parts = ["amenity", "public_transport", "railway", "leisure", "tourism", "historic", "shop"].map((k) => `node${around}[name][${k}];`);
+  const q = `[out:json][timeout:10];(${parts.join("")}node${around}[name][highway=bus_stop];);out 40;`;
   type OverpassJson = { elements?: Array<{ lat?: number; lon?: number; center?: { lat: number; lon: number }; tags?: Record<string, string> }> };
   let json: OverpassJson | null = null;
   let lastErr: unknown = null;
   for (const endpoint of OVERPASS) {
     try {
-      json = (await getJson(endpoint, { method: "POST", body: new URLSearchParams({ data: q }), headers: { "Content-Type": "application/x-www-form-urlencoded" } }, 8000)) as OverpassJson;
+      json = (await getJson(endpoint, { method: "POST", body: new URLSearchParams({ data: q }), headers: { "Content-Type": "application/x-www-form-urlencoded" } }, 12000)) as OverpassJson;
       break;
     } catch (err) {
       lastErr = err;

@@ -6,7 +6,7 @@ import { isLang } from "@/lib/languages";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 45; // up to three Overpass instances at 12 s each
 
 const coord = (v: string | null, max: number) => {
   const n = Number(v);
