@@ -84,7 +84,7 @@ export function Clarification({
               autoComplete="off"
             />
           </div>
-          <VoiceInput compact onTranscript={(text) => setAnswer(text)} />
+          <VoiceInput compact typeTarget="clarify-answer" onTranscript={(text) => setAnswer(text)} />
           <div className="row">
             <button type="submit" className="btn btn-primary" disabled={busy || !answer.trim()}>{t("clarify.continue")}</button>
             <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => onAnswer(null, true)}>

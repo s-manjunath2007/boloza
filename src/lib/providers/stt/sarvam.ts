@@ -1,5 +1,6 @@
 import { fromBcp47, LANGUAGE_META, type Lang, type LangChoice } from "@/lib/languages";
 import { ProviderError, providerFetch } from "@/lib/providers/http";
+import { sttAudioType } from "@/lib/audio";
 
 export interface TranscriptionResult {
   transcript: string;
@@ -31,8 +32,13 @@ export class SarvamSpeechProvider implements SpeechToTextProvider {
   constructor(private opts: SarvamOptions) {}
 
   async transcribe(audio: Blob, filename: string, language: LangChoice): Promise<TranscriptionResult> {
+    // Sarvam accepts only bare container types: "audio/webm;codecs=opus" (what Chrome records) is
+    // rejected with HTTP 400, so the upload is re-labelled with its base type.
+    const type = sttAudioType(audio.type) ?? sttAudioType(`audio/${filename.split(".").pop() ?? ""}`);
+    if (!type) throw new ProviderError("invalid_input", this.name, `Unsupported audio type: ${audio.type || "(none)"}.`);
+    const file = audio.type === type.mime ? audio : new Blob([await audio.arrayBuffer()], { type: type.mime });
     const form = new FormData();
-    form.append("file", audio, filename);
+    form.append("file", file, filename);
     form.append("model", this.opts.model);
     form.append("language_code", language === "auto" ? "unknown" : LANGUAGE_META[language].bcp47);
     if (this.opts.model.startsWith("saaras")) form.append("mode", this.opts.mode);

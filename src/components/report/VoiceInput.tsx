@@ -4,8 +4,29 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useApp } from "@/components/AppProvider";
 import { MAX_SECONDS, useRecorder } from "./useRecorder";
 import type { Lang } from "@/lib/languages";
+import { transcribeFailure, type TranscribeFailure } from "@/lib/audio";
+import type { MessageKey } from "@/lib/i18n/messages";
 
 type Phase = "idle" | "transcribing" | "done" | "failed";
+
+const FAILURE_MESSAGE: Record<TranscribeFailure, MessageKey> = {
+  no_speech: "voice.noSpeech",
+  rate_limited: "voice.rateLimited",
+  network: "voice.network",
+  too_large: "voice.tooLong",
+  failed: "voice.failed",
+};
+
+const MIC_MESSAGE: Record<string, MessageKey> = {
+  denied: "voice.denied",
+  insecure: "voice.insecure",
+  nodevice: "voice.nodevice",
+  busy: "voice.busy",
+  unsupported: "voice.unsupported",
+  silent: "voice.silent",
+  too_short: "voice.tooShort",
+  empty: "voice.empty",
+};
 
 export function Waveform({ levels, active }: { levels: React.MutableRefObject<number[]>; active: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -57,27 +78,45 @@ const StopIcon = () => (
  * Voice capture + server transcription. `compact` is used for answering clarification questions.
  * The transcript is handed back for the citizen to check and edit — never processed silently.
  */
-export function VoiceInput({ onTranscript, compact = false }: { onTranscript: (text: string, lang: Lang | null) => void; compact?: boolean }) {
+export function VoiceInput({
+  onTranscript,
+  compact = false,
+  typeTarget = "desc",
+}: {
+  onTranscript: (text: string, lang: Lang | null) => void;
+  compact?: boolean;
+  /** id of the text field the "Type instead" button focuses — typing always works without voice. */
+  typeTarget?: string;
+}) {
   const { t, choice, status } = useApp();
   const [phase, setPhase] = useState<Phase>("idle");
   const [lastBlob, setLastBlob] = useState<Blob | null>(null);
+  const [failure, setFailure] = useState<TranscribeFailure>("failed");
 
   const transcribe = useCallback(
     async (blob: Blob) => {
       setLastBlob(blob);
       setPhase("transcribing");
+      const fd = new FormData();
+      fd.append("audio", blob, "recording");
+      fd.append("language", choice);
+      let res: Response;
       try {
-        const fd = new FormData();
-        fd.append("audio", blob, "recording");
-        fd.append("language", choice);
-        const res = await fetch("/api/transcribe", { method: "POST", body: fd });
-        const json = await res.json().catch(() => null);
-        if (!res.ok || !json?.transcript) throw new Error(json?.error?.code ?? "failed");
-        onTranscript(json.transcript, json.language ?? null);
-        setPhase("done");
+        res = await fetch("/api/transcribe", { method: "POST", body: fd });
       } catch {
+        setFailure("network");
         setPhase("failed");
+        return;
       }
+      const json = await res.json().catch(() => null);
+      const transcript = typeof json?.transcript === "string" ? json.transcript.trim() : "";
+      if (!res.ok || !transcript) {
+        setFailure(transcribeFailure(res.status, res.ok ? "empty_transcript" : json?.error?.code));
+        setPhase("failed");
+        return;
+      }
+      onTranscript(transcript, json.language ?? null);
+      setPhase("done");
     },
     [choice, onTranscript],
   );
@@ -113,12 +152,17 @@ export function VoiceInput({ onTranscript, compact = false }: { onTranscript: (t
 
   let message: { text: string; tone?: "error" | "success" } | null = null;
   if (unavailable) message = { text: t("voice.unavailable") };
-  else if (rec.error === "denied") message = { text: t("voice.denied"), tone: "error" };
-  else if (rec.error === "nodevice") message = { text: t("voice.nodevice"), tone: "error" };
-  else if (rec.error === "unsupported") message = { text: t("voice.unsupported"), tone: "error" };
-  else if (rec.error === "silent") message = { text: t("voice.silent"), tone: "error" };
-  else if (phase === "failed") message = { text: t("voice.failed"), tone: "error" };
+  else if (rec.error) message = { text: t(MIC_MESSAGE[rec.error] ?? "voice.unsupported"), tone: "error" };
+  else if (phase === "failed") message = { text: t(FAILURE_MESSAGE[failure]), tone: "error" };
   else if (phase === "done") message = { text: t("voice.done"), tone: "success" };
+  const showTypeInstead = unavailable || message?.tone === "error";
+  const typeInstead = () => {
+    const el = document.getElementById(typeTarget);
+    if (el instanceof HTMLElement) {
+      el.focus();
+      el.scrollIntoView({ block: "center", behavior: "smooth" });
+    }
+  };
 
   const statusText = recording
     ? t("voice.listening")
@@ -159,10 +203,16 @@ export function VoiceInput({ onTranscript, compact = false }: { onTranscript: (t
         {message && (
           <p className="voice-msg" data-tone={message.tone} role={message.tone === "error" ? "alert" : undefined}>
             {message.text}
-            {phase === "failed" && lastBlob && (
+            {phase === "failed" && lastBlob && failure !== "no_speech" && failure !== "too_large" && !rec.error && (
               <>
                 {" "}
                 <button type="button" className="btn btn-ghost btn-sm" onClick={() => transcribe(lastBlob)}>{t("err.retry")}</button>
+              </>
+            )}
+            {showTypeInstead && (
+              <>
+                {" "}
+                <button type="button" className="btn btn-ghost btn-sm" onClick={typeInstead}>{t("voice.typeInstead")}</button>
               </>
             )}
           </p>

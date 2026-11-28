@@ -58,7 +58,9 @@ export async function providerFetch(url: string, init: RequestInit, opts: FetchO
         throw lastError;
       }
       if (res.status === 400 || res.status === 413 || res.status === 422) {
-        throw new ProviderError("invalid_input", opts.provider, `${opts.provider} could not accept the request (HTTP ${res.status}).`);
+        // Keep the service's own explanation (e.g. "Invalid file type") for server logs; it never contains the key.
+        const detail = await res.text().then((t) => t.replace(/\s+/g, " ").slice(0, 240)).catch(() => "");
+        throw new ProviderError("invalid_input", opts.provider, `${opts.provider} could not accept the request (HTTP ${res.status})${detail ? `: ${detail}` : ""}.`);
       }
       lastError = new ProviderError("unavailable", opts.provider, `${opts.provider} is unavailable (HTTP ${res.status}).`, true);
     } catch (err) {
