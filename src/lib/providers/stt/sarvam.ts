@@ -1,0 +1,60 @@
+import { fromBcp47, LANGUAGE_META, type Lang, type LangChoice } from "@/lib/languages";
+import { ProviderError, providerFetch } from "@/lib/providers/http";
+
+export interface TranscriptionResult {
+  transcript: string;
+  language: Lang | null;
+  provider: string;
+}
+
+export interface SpeechToTextProvider {
+  readonly name: string;
+  transcribe(audio: Blob, filename: string, language: LangChoice): Promise<TranscriptionResult>;
+}
+
+export interface SarvamOptions {
+  apiKey: string;
+  model: string;
+  mode: string;
+  baseUrl: string;
+  timeoutMs: number;
+  fetchImpl?: typeof fetch;
+}
+
+/**
+ * Sarvam AI speech-to-text (POST /speech-to-text, multipart). Supports kn-IN, te-IN, hi-IN, en-IN;
+ * language_code "unknown" asks Sarvam to detect the language. The REST endpoint is meant for short
+ * clips (under ~30 s), which is why the recorder caps recordings at 30 seconds.
+ */
+export class SarvamSpeechProvider implements SpeechToTextProvider {
+  readonly name = "Sarvam AI";
+  constructor(private opts: SarvamOptions) {}
+
+  async transcribe(audio: Blob, filename: string, language: LangChoice): Promise<TranscriptionResult> {
+    const form = new FormData();
+    form.append("file", audio, filename);
+    form.append("model", this.opts.model);
+    form.append("language_code", language === "auto" ? "unknown" : LANGUAGE_META[language].bcp47);
+    if (this.opts.model.startsWith("saaras")) form.append("mode", this.opts.mode);
+
+    const res = await providerFetch(
+      `${this.opts.baseUrl}/speech-to-text`,
+      { method: "POST", headers: { "api-subscription-key": this.opts.apiKey }, body: form },
+      { provider: this.name, timeoutMs: this.opts.timeoutMs, fetchImpl: this.opts.fetchImpl },
+    );
+    let json: { transcript?: unknown; language_code?: unknown };
+    try {
+      json = await res.json();
+    } catch {
+      throw new ProviderError("bad_response", this.name, "Speech service returned an unreadable response.", true);
+    }
+    if (typeof json.transcript !== "string") {
+      throw new ProviderError("bad_response", this.name, "Speech service returned no transcript.", true);
+    }
+    return {
+      transcript: json.transcript.trim(),
+      language: fromBcp47(typeof json.language_code === "string" ? json.language_code : null),
+      provider: this.name,
+    };
+  }
+}

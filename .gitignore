@@ -1,0 +1,22 @@
+node_modules/
+.next/
+out/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+.env
+.env.*
+!.env.example
+/data/
+.DS_Store
+npm-debug.log*
+.claude/
+
+# Deployment and credential files
+.vercel/
+supabase/.temp/
+*.pem
+*.key
+*.p12
+credentials*.json
+service-account*.json

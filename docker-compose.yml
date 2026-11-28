@@ -1,0 +1,37 @@
+# docker compose up --build
+# Starts Boloza with PostgreSQL. Works with no API keys (demo mode); add keys in .env to enable AI and voice.
+services:
+  app:
+    build: .
+    ports:
+      - "3000:3000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgres://boloza:boloza@db:5432/boloza
+      SESSION_SECRET: ${SESSION_SECRET:-change-me-local-only-0123456789abcdef}
+      # Local compose serves plain HTTP; production must use HTTPS and leave this unset.
+      INSECURE_COOKIES: "1"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: boloza
+      POSTGRES_PASSWORD: boloza
+      POSTGRES_DB: boloza
+    volumes:
+      - boloza-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U boloza -d boloza"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  boloza-db:
