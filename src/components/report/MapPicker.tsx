@@ -9,7 +9,8 @@ export interface MapPoint { lat: number; lng: number }
 interface Place { display_name: string; lat: number; lng: number; area: string | null; city: string | null }
 interface Nearby { name: string; kind: string; distance_m: number }
 
-const INDIA: L.LatLngTuple = [20.5937, 78.9629];
+// Whole of India; fitted to the container so phones and desktops both see the full country.
+const INDIA_BOUNDS: L.LatLngBoundsExpression = [[6.5, 68.0], [35.7, 97.4]];
 const TILE_URL = process.env.NEXT_PUBLIC_MAP_TILE_URL || "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 
 const pin = L.divIcon({ className: "map-pin", html: "<span></span>", iconSize: [28, 28], iconAnchor: [14, 28] });
@@ -17,7 +18,10 @@ const pin = L.divIcon({ className: "map-pin", html: "<span></span>", iconSize: [
 /**
  * OpenStreetMap location picker. The citizen taps or drags the pin; Boloza then looks up the
  * address (Nominatim) and named places nearby (Overpass) through its own server, which applies
- * the OSM usage policies. Nothing here runs until the citizen opens the map.
+ * the OSM usage policies. Lookups run only when the chosen point changes.
+ *
+ * The component stays mounted while the map is hidden (`visible=false`), so there is exactly one
+ * Leaflet instance and the marker, view and search state survive hide/show.
  */
 export function MapPicker({
   value,
@@ -25,7 +29,11 @@ export function MapPicker({
   onAddress,
   onLandmark,
   landmark,
+  visible,
+  collapseId,
 }: {
+  visible: boolean;
+  collapseId: string;
   value: MapPoint | null;
   onPick: (p: MapPoint) => void;
   onAddress: (place: Place | null) => void;
@@ -72,7 +80,10 @@ export function MapPicker({
   // Create the map once.
   useEffect(() => {
     if (!el.current || map.current) return;
-    const m = L.map(el.current, { zoomControl: true, attributionControl: true }).setView(value ? [value.lat, value.lng] : INDIA, value ? 17 : 5);
+    // Quarter-step zoom lets the India-wide view fill the frame at any width; buttons still step by 1.
+    const m = L.map(el.current, { zoomControl: true, attributionControl: true, zoomSnap: 0.25, zoomDelta: 1 });
+    if (value) m.setView([value.lat, value.lng], 17);
+    else m.fitBounds(INDIA_BOUNDS);
     const tiles = L.tileLayer(TILE_URL, {
       maxZoom: 19,
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
@@ -85,10 +96,12 @@ export function MapPicker({
       cb.current.onPick({ lat: Number(e.latlng.lat.toFixed(6)), lng: Number(e.latlng.lng.toFixed(6)) });
     });
     map.current = m;
-    // Leaflet measures its container on init; re-measure after the panel has laid out.
-    const id = window.setTimeout(() => m.invalidateSize(), 120);
+    // Leaflet measures its container once; re-measure whenever the container's size changes
+    // (layout settling, window resize, expand/collapse) so tiles never render grey.
+    const ro = new ResizeObserver(() => m.invalidateSize({ pan: false }));
+    ro.observe(el.current);
     return () => {
-      window.clearTimeout(id);
+      ro.disconnect();
       m.remove();
       map.current = null;
       marker.current = null;
@@ -98,7 +111,12 @@ export function MapPicker({
 
   // Whenever the chosen point changes (tap, drag, search, GPS): move the pin and look it up.
   useEffect(() => {
-    if (!value || !key) return;
+    if (!value || !key) {
+      // Location removed: take the pin off the map too.
+      marker.current?.remove();
+      marker.current = null;
+      return;
+    }
     const cur = marker.current?.getLatLng();
     const same = cur && Math.abs(cur.lat - value.lat) < 1e-6 && Math.abs(cur.lng - value.lng) < 1e-6;
     if (!same) place(value, map.current && map.current.getZoom() < 15 ? 17 : undefined);
@@ -122,6 +140,22 @@ export function MapPicker({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, lang]);
+
+  // When the map is shown again, re-measure after the expand transition and bring the pin into view.
+  useEffect(() => {
+    const m = map.current;
+    if (!visible || !m) return;
+    const settle = () => {
+      m.invalidateSize({ pan: false });
+      if (marker.current) m.panTo(marker.current.getLatLng(), { animate: false });
+    };
+    const raf = requestAnimationFrame(settle);
+    const id = window.setTimeout(settle, 260);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(id);
+    };
+  }, [visible]);
 
   // Not a <form>: the picker lives inside the report form, and forms can't be nested.
   const search = async () => {
@@ -176,8 +210,12 @@ export function MapPicker({
           )}
         </ul>
       )}
-      <div ref={el} className="map-canvas" role="application" aria-label={t("map.hint")} />
-      <p className="help">{t("map.hint")}</p>
+      <div id={collapseId} className="map-collapse" data-open={visible} aria-hidden={!visible} inert={!visible}>
+        <div className="map-collapse-inner">
+          <div ref={el} className="map-canvas" role="application" aria-label={t("map.hint")} />
+          <p className="help">{t("map.hint")}</p>
+        </div>
+      </div>
       {(tilesFailed || searchFailed) && <p className="field-error" role="alert">{t("map.unavailable")}</p>}
 
       {value && (
@@ -190,7 +228,6 @@ export function MapPicker({
               {addressState === "none" && <span className="subtle">{t("map.addressNone")}</span>}
               {addressState === "error" && <span className="field-error">{t("map.unavailable")}</span>}
             </p>
-            <p className="meta">{value.lat.toFixed(5)}, {value.lng.toFixed(5)}</p>
           </div>
           <div>
             <span className="label">{t("map.nearby")}</span>

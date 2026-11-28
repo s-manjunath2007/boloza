@@ -384,10 +384,12 @@ button { cursor: pointer; }
 .composer-foot .btn-primary { margin-left: auto; }
 @media (max-width: 479px) { .composer-foot .btn-primary { width: 100%; } }
 
+/* Location (with its always-present map) spans the full width above photos, so nothing reflows when the map loads. */
 .attach-row { display: grid; gap: 16px; margin-top: 20px; }
-@media (min-width: 768px) { .attach-row { grid-template-columns: 1fr 1fr; } }
+.attach-row .attach-location { order: -1; }
 .attach-block { border: 1px dashed var(--border-strong); border-radius: var(--r-md); padding: 14px; }
-.attach-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+/* Wraps on narrow screens so the action buttons drop below the title as one row. */
+.attach-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
 .attach-head h3 { font-size: var(--fs-small); font-weight: 600; }
 
 .thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
@@ -408,7 +410,7 @@ button { cursor: pointer; }
 .thumb[data-state="error"] { border-color: var(--error); }
 
 .loc-chip {
-  display: flex; align-items: flex-start; gap: 10px; margin-top: 12px;
+  display: flex; align-items: center; gap: 10px; margin-top: 12px;
   padding: 10px 12px; border-radius: var(--r-sm); background: var(--surface-2); font-size: var(--fs-small);
 }
 
@@ -586,8 +588,6 @@ button { cursor: pointer; }
    Map picker (Leaflet + OpenStreetMap)
    ========================================================================== */
 
-.attach-row:has(.map-picker) { grid-template-columns: 1fr; }
-.attach-row:has(.map-picker) .attach-location { order: -1; }
 .map-picker { margin-top: 12px; display: grid; gap: 10px; }
 .map-search { flex-wrap: nowrap; }
 .map-search .input { flex: 1; min-width: 0; }
@@ -624,3 +624,9 @@ button { cursor: pointer; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.88); }
 }
+
+/* Map expand/collapse: the map stays mounted (one Leaflet instance); only its height animates. */
+.map-collapse { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 220ms var(--ease), opacity 220ms var(--ease); }
+.map-collapse[data-open="false"] { grid-template-rows: 0fr; opacity: 0; }
+.map-collapse-inner { min-height: 0; overflow: hidden; display: grid; gap: 6px; }
+.map-collapse-inner .help { margin-top: 0; }

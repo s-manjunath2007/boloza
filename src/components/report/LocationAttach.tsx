@@ -5,13 +5,21 @@ import { useState } from "react";
 import { useApp } from "@/components/AppProvider";
 import type { ComplaintLocation, FactSource } from "@/lib/schema/complaint";
 
-// Leaflet is only downloaded when the citizen opens the map (keeps first load light on low-end phones).
+// Leaflet is split into its own chunk and loaded after the page renders (no server rendering),
+// so the form appears immediately and the map follows a moment later.
 const MapPicker = dynamic(() => import("./MapPicker").then((m) => m.MapPicker), {
   ssr: false,
-  loading: () => <div className="map-canvas map-loading" aria-hidden />,
+  // Same shape as the picker (search row + map), so nothing shifts when it arrives.
+  loading: () => (
+    <div className="map-picker" aria-hidden>
+      <div className="input map-loading" />
+      <div className="map-canvas map-loading" />
+    </div>
+  ),
 });
 
-type GeoState = "idle" | "locating" | "denied" | "unavailable";
+/** GPS state. Errors appear only after the citizen pressed "Use my location". */
+type GeoState = "idle" | "locating" | "denied" | "unsupported" | "failed";
 
 export interface LocationValue {
   coords: ComplaintLocation["coordinates"];
@@ -32,11 +40,11 @@ export const emptyLocation = (): LocationValue => ({ coords: null, coordsSource:
 export function LocationAttach({ value, onChange }: { value: LocationValue; onChange: (v: LocationValue) => void }) {
   const { t } = useApp();
   const [geo, setGeo] = useState<GeoState>("idle");
-  const [mapOpen, setMapOpen] = useState(false);
+  const [mapOpen, setMapOpen] = useState(true);
   const set = (patch: Partial<LocationValue>) => onChange({ ...value, ...patch });
 
   const locate = () => {
-    if (!("geolocation" in navigator)) return setGeo("unavailable");
+    if (!("geolocation" in navigator)) return setGeo("unsupported");
     setGeo("locating");
     navigator.geolocation.getCurrentPosition(
       (pos) => {
@@ -46,7 +54,8 @@ export function LocationAttach({ value, onChange }: { value: LocationValue; onCh
         });
         setGeo("idle");
       },
-      (err) => setGeo(err.code === err.PERMISSION_DENIED ? "denied" : "unavailable"),
+      // Only an explicit refusal counts as "denied"; timeouts and missing fixes are "failed".
+      (err) => setGeo(err.code === err.PERMISSION_DENIED ? "denied" : "failed"),
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 },
     );
   };
@@ -64,21 +73,25 @@ export function LocationAttach({ value, onChange }: { value: LocationValue; onCh
           <button type="button" className="btn btn-secondary btn-sm" onClick={locate} disabled={geo === "locating"}>
             {geo === "locating" ? t("loc.locating") : t("loc.useGps")}
           </button>
-          <button type="button" className="btn btn-secondary btn-sm" aria-expanded={mapOpen} onClick={() => setMapOpen((o) => !o)}>
-            {mapOpen ? t("map.close") : t("map.open")}
+          <button type="button" className="btn btn-secondary btn-sm" aria-expanded={mapOpen} aria-controls="loc-map" onClick={() => setMapOpen((o) => !o)}>
+            {mapOpen ? t("map.close") : t("map.show")}
           </button>
         </div>
       </div>
 
-      {(geo === "denied" || geo === "unavailable") && (
-        <p className="field-error" role="alert">{geo === "denied" ? t("loc.denied") : t("loc.unavailable")}</p>
+      {(geo === "denied" || geo === "unsupported" || geo === "failed") && (
+        <p className="field-error" role="alert">{t(geo === "denied" ? "loc.denied" : geo === "unsupported" ? "loc.unavailable" : "loc.failed")}</p>
       )}
 
-      {mapOpen && (
-        <MapPicker
+      <MapPicker
+          visible={mapOpen}
+          collapseId="loc-map"
           value={value.coords ? { lat: value.coords.lat, lng: value.coords.lng } : null}
           landmark={value.landmark}
-          onPick={(p) => set({ coords: { lat: p.lat, lng: p.lng, accuracy_m: null }, coordsSource: "map" })}
+          onPick={(p) => {
+            setGeo("idle");
+            set({ coords: { lat: p.lat, lng: p.lng, accuracy_m: null }, coordsSource: "map" });
+          }}
           onAddress={(place) => {
             // Only fill the address when the citizen hasn't typed their own.
             if (value.textSource === "edited" && value.text.trim()) return set({ area: place?.area ?? null, city: place?.city ?? null });
@@ -86,20 +99,20 @@ export function LocationAttach({ value, onChange }: { value: LocationValue; onCh
           }}
           onLandmark={(name) => set({ landmark: name })}
         />
-      )}
 
-      {value.coords && !mapOpen && (
+      {value.coords && (
         <div className="loc-chip">
           <div style={{ flex: 1 }}>
-            <div className="row" style={{ gap: 6 }}>
+            <div className="row" style={{ gap: 8 }}>
               <span className="tag">{t(value.coordsSource === "map" ? "source.map" : "source.gps")}</span>
-              <span>{value.coordsSource === "map" ? t("source.map") : t("loc.gpsAttached")}</span>
+              <span className="small" style={{ fontVariantNumeric: "tabular-nums" }}>
+                {value.coords.lat.toFixed(5)}, {value.coords.lng.toFixed(5)}
+                {value.coords.accuracy_m !== null && <span className="subtle"> · {t("loc.accuracy", { m: value.coords.accuracy_m })}</span>}
+              </span>
             </div>
-            <p className="meta" style={{ marginTop: 4 }}>
-              {value.coords.lat.toFixed(5)}, {value.coords.lng.toFixed(5)}
-              {value.coords.accuracy_m !== null && ` · ${t("loc.accuracy", { m: value.coords.accuracy_m })}`}
-              {value.landmark && ` · ${t("map.landmark")}: ${value.landmark}`}
-            </p>
+            {value.landmark && (
+              <p className="meta" style={{ marginTop: 4 }}>{t("map.landmark")}: {value.landmark}</p>
+            )}
           </div>
           <button type="button" className="btn btn-ghost btn-sm" onClick={clear}>{t("loc.remove")}</button>
         </div>
