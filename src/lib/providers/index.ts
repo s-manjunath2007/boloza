@@ -11,6 +11,7 @@ export function getExtractionProvider(engine?: "ai" | "rules"): ExtractionProvid
       apiKey: config.groq.apiKey,
       model: config.groq.model,
       fallbackModels: config.groq.fallbackModels,
+      extractModel: config.groq.extractModel,
       baseUrl: config.groq.baseUrl,
       timeoutMs: config.groq.timeoutMs,
     });

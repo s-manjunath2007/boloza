@@ -29,6 +29,12 @@ export interface VadOptions {
   maxThreshold: number;
   /** Once speaking, the level may drop to this fraction of the threshold before it counts as silence. */
   release: number;
+  /**
+   * Frames whose zero-crossing rate is above this are treated as noise when deciding whether
+   * speech has *started* (white noise ≈0.5, voiced speech ≈0.01–0.15). Once speech has started,
+   * only the level matters, so fricatives ("s", "sh") never end a recording early.
+   */
+  maxStartZcr: number;
 }
 
 export const VAD_DEFAULTS: VadOptions = {
@@ -44,6 +50,7 @@ export const VAD_DEFAULTS: VadOptions = {
   // In a very noisy street the floor-relative threshold could exceed normal speech; cap it.
   maxThreshold: 0.03,
   release: 0.6,
+  maxStartZcr: 0.35,
 };
 
 export type VadState = "waiting" | "speaking" | "ended";
@@ -71,9 +78,9 @@ export class VoiceActivityDetector {
 
   /**
    * Feeds one level measurement. `rms` is the frame RMS (0–1); `tMs` is the time since recording
-   * started. Returns an event when the state changes.
+   * started; `zcr` (optional) is the frame's zero-crossing rate. Returns an event when the state changes.
    */
-  push(rms: number, tMs: number): VadEvent | null {
+  push(rms: number, tMs: number, zcr?: number): VadEvent | null {
     if (this.state === "ended" || !Number.isFinite(rms)) return null;
     const o = this.opts;
 
@@ -91,7 +98,8 @@ export class VoiceActivityDetector {
     const threshold = this.threshold;
 
     if (this.state === "waiting") {
-      if (rms >= threshold) {
+      const voiced = rms >= threshold && (zcr === undefined || zcr <= o.maxStartZcr);
+      if (voiced) {
         this.aboveSince ??= tMs;
         if (tMs - this.aboveSince >= o.startMs) {
           this.state = "speaking";

@@ -89,6 +89,8 @@ export class RuleBasedExtractionProvider implements ExtractionProvider {
       observed_date: null,
       frequency: null,
       reported_impact: null,
+      requested_action: null,
+      potential_risk: null,
       hazard_signals: detectSignals(text),
     };
   }

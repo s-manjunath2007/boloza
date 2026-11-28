@@ -58,7 +58,8 @@ export function ComplaintDetail({ id }: { id: string }) {
   const save = (c: Complaint) =>
     patch({
       edit: {
-        category: c.category, subcategory: c.subcategory, title: c.title, description: c.description, location: c.location,
+        category: c.category, subcategory: c.subcategory, title: c.title, description: c.description,
+        requested_action: c.requested_action ?? null, potential_risk: c.potential_risk ?? null, location: c.location,
         landmark: c.landmark, duration: c.duration, observed_date: c.observed_date, frequency: c.frequency,
         reported_impact: c.reported_impact, evidence_references: c.evidence_references,
       },

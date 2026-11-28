@@ -9,9 +9,10 @@ import {
   type Complaint,
   type ProcessRequest,
 } from "@/lib/schema/complaint";
-import type { ExtractionProvider } from "@/lib/providers/extraction/types";
+import type { ExtractInput, Extraction, ExtractionProvider } from "@/lib/providers/extraction/types";
 import { ProviderError } from "@/lib/providers/http";
-import { computeUrgency, findMissing, isGrounded, isLongDuration } from "./rules";
+import { computeUrgency, durationUnitQuestion, findMissing, isGrounded, isLongDuration, mentionsHighway } from "./rules";
+import { cleanExtraction, isBareNumber, validateExtraction } from "./quality";
 
 /**
  * The complaint pipeline. Each stage event is emitted only when that step has actually started or
@@ -38,6 +39,31 @@ function providerErrorCode(err: unknown): PipelineErrorCode {
   }
 }
 
+/**
+ * Extraction with Boloza's quality checks. AI output that is well-formed but wrong (invented
+ * numbers, copied or repeated text, wrong language, slang, "verified" claims) is sent back once
+ * with the reasons; a second failure is an error, never silently shown. The rule-based engine
+ * keeps the citizen's own words by design, so only the clean-up applies to it.
+ */
+export async function extractChecked(provider: ExtractionProvider, input: ExtractInput): Promise<Extraction> {
+  const first = await provider.extract(input);
+  if (provider.engine !== "ai") return cleanExtraction(first);
+  const issues = validateExtraction(first, { source: input.text, outputLanguage: input.outputLanguage });
+  if (!issues.length) return cleanExtraction(first);
+  const second = await provider.extract({ ...input, feedback: issues });
+  const again = validateExtraction(second, { source: input.text, outputLanguage: input.outputLanguage });
+  if (!again.length) return cleanExtraction(second);
+  // Models write English most reliably. Rather than fail, a Kannada/Telugu/Hindi complaint that
+  // fails twice is written once more in English (the citizen's words are kept alongside it).
+  if (input.outputLanguage !== "en") {
+    const english = await provider.extract({ ...input, outputLanguage: "en", feedback: undefined });
+    const issuesEn = validateExtraction(english, { source: input.text, outputLanguage: "en" });
+    if (!issuesEn.length) return cleanExtraction({ ...english, translated_text: null });
+    again.push(...issuesEn);
+  }
+  throw new ProviderError("bad_response", provider.name, `Generated complaint failed quality checks: ${again.join(" ")}`, true);
+}
+
 /** Steps 4–5 shared by first-pass processing and clarification answers. */
 function finalize(draft: Complaint, lang: Lang, now: string): Complaint {
   const category = getCategory(draft.category);
@@ -48,10 +74,16 @@ function finalize(draft: Complaint, lang: Lang, now: string): Complaint {
 
   // A city named anywhere in the citizen's own words (or their answers) is a stated fact we can use for lookup.
   const city = findCity(draft.location.city, draft.location.text, draft.location.area, draft.landmark.value, draft.original_transcript);
+  // Record that city on the location when the citizen named it but it wasn't captured separately.
+  const location =
+    city && !draft.location.city && (draft.location.text || draft.location.area) && findCity(draft.original_transcript, draft.location.text, draft.location.area)?.id === city.id
+      ? { ...draft.location, city: city.name }
+      : draft.location;
   const dept = lookupDepartment(category?.departmentType ?? null, city?.id ?? null);
 
   const next: Complaint = {
     ...draft,
+    location,
     hazard_signals,
     urgency,
     suggested_department: dept
@@ -64,6 +96,9 @@ function finalize(draft: Complaint, lang: Lang, now: string): Complaint {
           helpline: dept.helpline,
           verified_on: dept.verified_on,
           note: dept.note,
+          // A city match is a suggestion, not a confirmed jurisdiction: record what it was based on.
+          basis: draft.location.source === "map" && findCity(draft.location.city)?.id === city!.id ? "map_city" : "stated_city",
+          caveat: dept.types.includes("municipal_corporation") && mentionsHighway(draft.original_transcript, draft.location.text, draft.landmark.value) ? "highway" : null,
         }
       : null,
     department_source: dept ? "verified_directory" : "unavailable",
@@ -120,9 +155,7 @@ export async function* runPipeline(req: ProcessRequest, deps: PipelineDeps): Asy
     // 3. Extract details (only with a known category; otherwise we ask first).
     stage = "extract";
     yield { type: "stage", stage, status: "active" };
-    const ext = category
-      ? await provider.extract({ text: req.text, category, subcategory, outputLanguage: lang })
-      : null;
+    const ext = category ? await extractChecked(provider, { text: req.text, category, subcategory, outputLanguage: lang }) : null;
 
     // Grounding: drop any place name the citizen did not actually say.
     const locText = ext && isGrounded(ext.location_text, req.text) ? ext.location_text : null;
@@ -161,6 +194,8 @@ export async function* runPipeline(req: ProcessRequest, deps: PipelineDeps): Asy
       original_language: req.language,
       detected_language: detected,
       translated_text: lang === "en" ? null : ext?.translated_text ?? null,
+      requested_action: ext?.requested_action ?? null,
+      potential_risk: ext?.potential_risk ?? null,
       location,
       landmark: req.landmark?.value ? req.landmark : stated(landmark),
       duration: stated(ext?.duration ?? null),
@@ -202,6 +237,8 @@ export async function* runPipeline(req: ProcessRequest, deps: PipelineDeps): Asy
   } catch (err) {
     const code = providerErrorCode(err);
     const retryable = err instanceof ProviderError ? err.retryable : true;
+    // Provider messages carry status codes and quality-check reasons only — never keys or the citizen's text.
+    if (err instanceof ProviderError) console.warn(`[pipeline] ${stage} failed: ${err.code}: ${err.message}`);
     yield { type: "error", stage, code, retryable, canUseRules: canUseRules && code !== "internal" };
   }
 }
@@ -231,9 +268,11 @@ export async function* runClarification(req: ClarifyRequest, deps: PipelineDeps)
     // Category was unknown, so details were never extracted. Do that now with the chosen category.
     yield { type: "stage", stage: "extract", status: "active" };
     try {
-      const ext = await deps.provider.extract({ text: d.original_transcript, category: cat, subcategory: null, outputLanguage: lang });
+      const ext = await extractChecked(deps.provider, { text: d.original_transcript, category: cat, subcategory: null, outputLanguage: lang });
       d.title = ext.title;
       d.description = ext.description;
+      d.requested_action = ext.requested_action;
+      d.potential_risk = ext.potential_risk;
       if (lang !== "en") d.translated_text = ext.translated_text;
       const keep = (cur: Complaint["landmark"], v: string | null, grounded = true) =>
         cur.value || !v || !grounded ? cur : { value: v, source: "stated" as const };
@@ -261,6 +300,11 @@ export async function* runClarification(req: ClarifyRequest, deps: PipelineDeps)
     yield { type: "stage", stage: "check", status: "active" };
   } else if (req.field === "location") {
     d.location = { ...d.location, text: answer, source: "answered" };
+  } else if (req.field === "duration" && isBareNumber(answer)) {
+    // "6" — six what? Ask for the unit instead of guessing one.
+    yield { type: "stage", stage: "check", status: "done" };
+    yield { type: "clarify", draft: { ...d, clarification_question: { field: "duration", required: false, question: durationUnitQuestion(answer, lang) }, processing_status: "needs_clarification", ready_for_review: false } };
+    return;
   } else {
     d[req.field] = { value: answer, source: "answered" };
   }

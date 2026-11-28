@@ -7,6 +7,8 @@ export const config = {
       .split(",")
       .map((m) => m.trim())
       .filter(Boolean),
+    /** Model that writes the complaint text (stronger than the classifier). */
+    extractModel: process.env.GROQ_EXTRACT_MODEL?.trim() || "openai/gpt-oss-120b",
     baseUrl: process.env.GROQ_BASE_URL?.trim() || "https://api.groq.com/openai/v1",
     timeoutMs: Number(process.env.GROQ_TIMEOUT_MS) || 20000,
   },

@@ -77,9 +77,10 @@ describe("rule-based pipeline across categories and languages", () => {
     expect(d2.urgency.reasons).toEqual(expect.arrayContaining(["health_risk", "long_duration"]));
   });
 
-  it("rates electrical hazards as critical", async () => {
+  it("rates electrical hazards as high and explains why", async () => {
     const draft = finalDraft(await collect(runPipeline(req("Exposed live wire hanging from the electric pole outside our school."), { provider: rules })));
-    expect(draft.urgency.level).toBe("critical");
+    expect(draft.urgency.level).toBe("high");
+    expect(draft.urgency.reasons[0]).toBe("electrical_hazard");
   });
 
   it("uses an attached GPS location and then asks for a landmark once", async () => {
@@ -116,10 +117,24 @@ describe("rule-based pipeline across categories and languages", () => {
     expect(draft.clarification_question?.question).toBe("ಇದು ಯಾವ ಪ್ರದೇಶ ಅಥವಾ ರಸ್ತೆಯಲ್ಲಿದೆ?");
     const a1 = finalDraft(await collect(runClarification({ draft, field: "location", answer: "ಜಯನಗರ 4ನೇ ಬ್ಲಾಕ್", skip: false }, { provider: rules })));
     expect(a1.location).toMatchObject({ text: "ಜಯನಗರ 4ನೇ ಬ್ಲಾಕ್", source: "answered" });
-    expect(a1.clarification_question?.field).toBe("landmark");
-    const a2 = finalDraft(await collect(runClarification({ draft: a1, field: "landmark", answer: "ಶಾಲೆ ಎದುರು", skip: false }, { provider: rules })));
+    // A named place already locates the problem, so the next (optional) question is the duration, not a landmark.
+    expect(a1.clarification_question?.field).toBe("duration");
+    const a2 = finalDraft(await collect(runClarification({ draft: a1, field: "duration", answer: "ಎರಡು ವಾರಗಳಿಂದ", skip: false }, { provider: rules })));
+    expect(a2.duration).toEqual({ value: "ಎರಡು ವಾರಗಳಿಂದ", source: "answered" });
     expect(a2.clarification_question).toBeNull();
     expect(a2.ready_for_review).toBe(true);
+  });
+
+  it("asks for the unit when a duration answer is only a number, and never guesses it", async () => {
+    const first = finalDraft(await collect(runPipeline(req("Big pothole on the road", { language: "en" }), { provider: rules })));
+    const draft = finalDraft(await collect(runClarification({ draft: first, field: "location", answer: "MG Road, Bengaluru", skip: false }, { provider: rules })));
+    expect(draft.clarification_question?.field).toBe("duration");
+    const bare = finalDraft(await collect(runClarification({ draft, field: "duration", answer: "6", skip: false }, { provider: rules })));
+    expect(bare.duration.value).toBeNull();
+    expect(bare.clarification_question).toMatchObject({ field: "duration", question: "You said “6”. Is that 6 days, weeks, months or years?" });
+    const withUnit = finalDraft(await collect(runClarification({ draft: bare, field: "duration", answer: "6 days", skip: false }, { provider: rules })));
+    expect(withUnit.duration).toEqual({ value: "6 days", source: "answered" });
+    expect(withUnit.clarification_question).toBeNull();
   });
 
   it("respects a manually selected language for questions", async () => {
@@ -160,6 +175,8 @@ describe("AI provider path (mocked provider)", () => {
       observed_date: null,
       frequency: null,
       reported_impact: null,
+      requested_action: "ದಯವಿಟ್ಟು ಗುಂಡಿಗಳನ್ನು ಪರಿಶೀಲಿಸಿ ದುರಸ್ತಿ ಮಾಡಿ.",
+      potential_risk: null,
       hazard_signals: ["flooding"],
     }),
     ...over,
@@ -178,7 +195,7 @@ describe("AI provider path (mocked provider)", () => {
     const provider = fakeAI({
       extract: async () => ({
         title: "Potholes", description: "Potholes on road.", translated_text: null, location_text: "Indiranagar 100 Feet Road",
-        area: "Indiranagar", city: null, landmark: null, duration: null, observed_date: null, frequency: null, reported_impact: null, hazard_signals: [],
+        area: "Indiranagar", city: null, landmark: null, duration: null, observed_date: null, frequency: null, reported_impact: null, requested_action: null, potential_risk: null, hazard_signals: [],
       }),
     });
     const draft = finalDraft(await collect(runPipeline(req("Potholes all over Indiranagar 100 Feet Road", { language: "en" }), { provider })));

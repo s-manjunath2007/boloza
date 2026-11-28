@@ -505,9 +505,8 @@ button { cursor: pointer; }
 .urgency-bar span { width: 18px; height: 6px; border-radius: 3px; background: var(--surface-3); }
 .urgency-bar[data-level="low"] span:nth-child(-n+1),
 .urgency-bar[data-level="medium"] span:nth-child(-n+2),
-.urgency-bar[data-level="high"] span:nth-child(-n+3),
-.urgency-bar[data-level="critical"] span:nth-child(-n+4) { background: var(--ink); }
-.urgency-bar[data-level="critical"] span { background: var(--error) !important; }
+.urgency-bar[data-level="high"] span:nth-child(-n+3) { background: var(--ink); }
+.urgency-bar[data-level="high"] span { background: var(--error); }
 .reasons { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .actions { display: grid; gap: 8px; }
 .actions-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -563,6 +562,63 @@ button { cursor: pointer; }
 .footer-links a:hover { color: var(--text); text-decoration: underline; }
 
 /* ==========================================================================
+   Complaint document (review / detail)
+   ========================================================================== */
+
+.doc { padding: 22px 18px 18px; }
+@media (min-width: 640px) { .doc { padding: 36px 40px 28px; } }
+.doc-head { padding-bottom: 20px; border-bottom: 1px solid var(--border); }
+.doc-kicker {
+  display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px;
+  font-size: var(--fs-meta); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-3);
+}
+.doc-title {
+  display: block; width: 100%; font-size: clamp(1.3rem, 1.1rem + 0.9vw, 1.65rem); font-weight: 600;
+  line-height: 1.25; letter-spacing: -0.015em; color: var(--text);
+}
+.doc-meta { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 14px 0 0; }
+.doc-meta div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.doc-meta dt { font-size: var(--fs-meta); color: var(--text-3); }
+.doc-meta dd { margin: 0; font-size: var(--fs-small); font-weight: 500; }
+.doc-note { margin-top: 14px; font-size: var(--fs-meta); color: var(--text-2); }
+.prio { display: inline-flex; align-items: center; gap: 6px; }
+.prio::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); }
+.prio[data-level="medium"]::before { background: var(--warning); }
+.prio[data-level="high"]::before { background: var(--error); }
+
+.doc-section { padding: 20px 0; border-bottom: 1px solid var(--border); }
+.doc-section:last-child { border-bottom: 0; }
+.doc-h {
+  display: flex; align-items: baseline; gap: 10px; margin: 0 0 12px;
+  font-size: var(--fs-small); font-weight: 600; letter-spacing: 0.01em;
+}
+.doc-n { font-variant-numeric: tabular-nums; color: var(--text-3); font-weight: 500; min-width: 1ch; }
+.doc-label { display: block; font-size: var(--fs-meta); font-weight: 500; color: var(--text-3); margin-bottom: 2px; }
+.doc-row { display: grid; gap: 12px; }
+@media (min-width: 640px) { .doc-row { grid-template-columns: 1fr 1fr; } }
+.doc-facts { display: grid; gap: 12px 20px; }
+@media (min-width: 640px) { .doc-facts { grid-template-columns: 1fr 1fr; } .doc-fact-wide { grid-column: 1 / -1; } }
+
+/* Editable in place: reads as document text, shows a field outline on hover and focus. */
+.doc-field {
+  display: block; width: 100%; margin: 0 -8px; width: calc(100% + 16px); padding: 6px 8px;
+  border: 1px solid transparent; border-radius: var(--r-sm); background: transparent;
+  color: var(--text); font: inherit; line-height: 1.55; resize: none; field-sizing: content;
+}
+textarea.doc-field { min-height: 2.4em; }
+.doc-field.doc-title { font-size: clamp(1.3rem, 1.1rem + 0.9vw, 1.65rem); font-weight: 600; line-height: 1.25; letter-spacing: -0.015em; min-height: 0; }
+.doc-more { margin-top: 10px; }
+.doc-field:hover { border-color: var(--border); }
+.doc-field:focus { outline: none; border-color: var(--text-3); background: var(--surface); box-shadow: 0 0 0 3px var(--surface-2); }
+.doc-field::placeholder { color: var(--text-3); font-style: italic; }
+.doc-body { font-size: var(--fs-body); }
+.doc-english { margin-top: 14px; padding: 12px 14px; border-left: 2px solid var(--border-strong); background: var(--surface-2); border-radius: 0 var(--r-sm) var(--r-sm) 0; }
+.doc-english p { margin: 4px 0 0; font-size: var(--fs-small); line-height: 1.55; color: var(--text-2); }
+.doc-quote { margin: 0; padding: 2px 0 2px 14px; border-left: 2px solid var(--border-strong); color: var(--text-2); font-size: var(--fs-small); line-height: 1.6; white-space: pre-wrap; }
+.dept-name { font-size: var(--fs-body); font-weight: 600; margin: 0; }
+.doc-footer { margin-top: 8px; padding-top: 16px; border-top: 1px solid var(--border); font-size: var(--fs-meta); color: var(--text-3); line-height: 1.5; }
+
+/* ==========================================================================
    Motion & print
    ========================================================================== */
 
@@ -582,6 +638,12 @@ button { cursor: pointer; }
   .panel { border: 0; }
   .review-grid { display: block; }
   .input, .textarea, .select { border: 0; padding: 0; min-height: 0; background: none; appearance: none; resize: none; }
+  .doc { padding: 0; }
+  .doc-field { border: 0 !important; box-shadow: none !important; padding: 0; margin: 0; width: 100%; }
+  .doc-field::placeholder { color: #666; }
+  .doc-section { break-inside: avoid; padding: 12px 0; }
+  .doc-english, .doc-quote { background: none; }
+  .tag { border: 1px solid #999; background: none; color: #000; }
 }
 
 /* ==========================================================================

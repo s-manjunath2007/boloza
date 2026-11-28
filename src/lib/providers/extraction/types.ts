@@ -20,6 +20,8 @@ const nullableText = (max: number) =>
     .string()
     .max(max)
     .nullable()
+    // Models without strict schema support sometimes omit optional details; treat that as "not stated".
+    .optional()
     .transform((v) => (v && v.trim() ? v.trim() : null));
 
 /** Validated shape of the extraction step. Unknown values must be null — never guessed. */
@@ -35,6 +37,8 @@ export const ExtractionSchema = z.object({
   observed_date: nullableText(500),
   frequency: nullableText(500),
   reported_impact: nullableText(500),
+  requested_action: nullableText(400),
+  potential_risk: nullableText(500),
   hazard_signals: z.array(z.enum(HAZARD_SIGNALS)).max(HAZARD_SIGNALS.length),
 });
 export type Extraction = z.infer<typeof ExtractionSchema>;
@@ -49,6 +53,8 @@ export interface ExtractInput {
   category: CategoryDefinition;
   subcategory: string | null;
   outputLanguage: Lang;
+  /** Reasons a previous answer was rejected by Boloza's quality checks (second attempt only). */
+  feedback?: string[];
 }
 
 export interface ExtractionProvider {

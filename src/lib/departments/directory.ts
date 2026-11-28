@@ -31,10 +31,14 @@ export interface CityEntry {
   aliases: string[];
 }
 
+/**
+ * Indic aliases are word stems, because case endings attach directly to the name:
+ * ಬೆಂಗಳೂರು / ಬೆಂಗಳೂರಿನ / ಬೆಂಗಳೂರಲ್ಲಿ all start with "ಬೆಂಗಳೂರ"; హైదరాబాద్ / హైదరాబాదులో with "హైదరాబాద".
+ */
 export const CITIES: CityEntry[] = [
-  { id: "hyderabad", name: "Hyderabad", aliases: ["hyderabad", "secunderabad", "హైదరాబాద్", "సికింద్రాబాద్", "हैदराबाद", "ಹೈದರಾಬಾದ್"] },
-  { id: "bengaluru", name: "Bengaluru", aliases: ["bengaluru", "bangalore", "ಬೆಂಗಳೂರು", "బెంగళూరు", "बेंगलुरु", "बैंगलोर"] },
-  { id: "delhi", name: "Delhi", aliases: ["delhi", "new delhi", "दिल्ली", "नई दिल्ली", "ದೆಹಲಿ", "ఢిల్లీ"] },
+  { id: "hyderabad", name: "Hyderabad", aliases: ["hyderabad", "secunderabad", "హైదరాబాద", "సికింద్రాబాద", "हैदराबाद", "ಹೈದರಾಬಾದ"] },
+  { id: "bengaluru", name: "Bengaluru", aliases: ["bengaluru", "bangalore", "bengalooru", "ಬೆಂಗಳೂರ", "బెంగళూర", "बेंगलुरु", "बेंगलूरु", "बैंगलोर", "बंगलौर"] },
+  { id: "delhi", name: "Delhi", aliases: ["delhi", "दिल्ली", "ದೆಹಲಿ", "ఢిల్లీ"] },
 ];
 
 export const DEPARTMENTS: DepartmentEntry[] = [

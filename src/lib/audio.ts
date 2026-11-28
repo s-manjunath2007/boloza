@@ -51,6 +51,17 @@ export function frameRms(samples: ArrayLike<number>): number {
   return Math.sqrt(sum / samples.length);
 }
 
+/**
+ * Zero-crossing rate: the share of adjacent samples whose sign differs (0–1). Voiced speech is
+ * low (≈0.01–0.15 at 48 kHz); broadband noise such as wind or traffic hiss is high (≈0.3–0.5).
+ */
+export function zeroCrossingRate(samples: ArrayLike<number>): number {
+  if (samples.length < 2) return 0;
+  let crossings = 0;
+  for (let i = 1; i < samples.length; i++) if ((samples[i - 1] >= 0) !== (samples[i] >= 0)) crossings++;
+  return crossings / (samples.length - 1);
+}
+
 export interface CaptureSummary {
   /** Length of the recording in milliseconds. */
   durationMs: number;

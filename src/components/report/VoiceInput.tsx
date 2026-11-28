@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useApp } from "@/components/AppProvider";
 import { MAX_SECONDS, useRecorder } from "./useRecorder";
-import { LANGUAGE_META, type Lang } from "@/lib/languages";
+import { LANGUAGE_META, LANGUAGES, type Lang, type LangChoice } from "@/lib/languages";
 import { transcribeFailure, type TranscribeFailure } from "@/lib/audio";
 import type { MessageKey } from "@/lib/i18n/messages";
 
@@ -93,6 +93,9 @@ export function VoiceInput({
   const [lastBlob, setLastBlob] = useState<Blob | null>(null);
   const [failure, setFailure] = useState<TranscribeFailure>("failed");
   const [detected, setDetected] = useState<{ lang: Lang; confidence: number | null } | null>(null);
+  // Spoken language: detected automatically by default. Choosing one is an optional override for
+  // when detection gets it wrong; it is independent of the interface language.
+  const [spoken, setSpoken] = useState<LangChoice>("auto");
 
   const transcribe = useCallback(
     async (blob: Blob) => {
@@ -101,10 +104,8 @@ export function VoiceInput({
       setDetected(null);
       const fd = new FormData();
       fd.append("audio", blob, "recording");
-      // Always let the speech service identify the spoken language (Kannada, Telugu, Hindi,
-      // English or a code-mix). The interface language is a display preference only: a citizen
-      // using the app in English may well speak Kannada.
-      fd.append("language", "auto");
+      // "auto" lets the speech service identify Kannada, Telugu, Hindi, English or a code-mix.
+      fd.append("language", spoken);
       let res: Response;
       try {
         res = await fetch("/api/transcribe", { method: "POST", body: fd });
@@ -125,7 +126,7 @@ export function VoiceInput({
       onTranscript(transcript, lang);
       setPhase("done");
     },
-    [onTranscript],
+    [onTranscript, spoken],
   );
 
   const rec = useRecorder(transcribe);
@@ -221,6 +222,15 @@ export function VoiceInput({
         </div>
         {recording && rec.speech !== "off" && !compact && <p className="help" style={{ margin: 0 }}>{t("voice.autoStopHint")}</p>}
         {!compact && <Waveform levels={rec.levels} active={recording} />}
+        {!compact && (
+          <div className="row voice-lang no-print" style={{ gap: 8, alignItems: "center" }}>
+            <label className="meta" htmlFor="spoken-lang">{t("voice.spokenLang")}</label>
+            <select id="spoken-lang" className="select select-compact" value={spoken} disabled={recording || phase === "transcribing"} onChange={(e) => setSpoken(e.target.value as LangChoice)}>
+              <option value="auto">{t("voice.autoDetect")}</option>
+              {LANGUAGES.map((l) => <option key={l} value={l}>{LANGUAGE_META[l].native}</option>)}
+            </select>
+          </div>
+        )}
         {message && (
           <p className="voice-msg" data-tone={message.tone} role={message.tone === "error" ? "alert" : undefined}>
             {message.text}

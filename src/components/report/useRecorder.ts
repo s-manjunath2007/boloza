@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { classifyCapture, frameRms, micErrorFromException, type MicError } from "@/lib/audio";
+import { classifyCapture, frameRms, micErrorFromException, zeroCrossingRate, type MicError } from "@/lib/audio";
 import { VoiceActivityDetector } from "@/lib/vad";
 
 export type RecorderState = "idle" | "requesting" | "recording" | "stopped";
@@ -206,7 +206,7 @@ export function useRecorder(onComplete: (blob: Blob) => void) {
       peak = Math.max(peak ?? 0, rms);
       levels.current.push(rms);
       levels.current.shift();
-      const event = vad?.push(rms, t);
+      const event = vad?.push(rms, t, zeroCrossingRate(buf));
       if (event === "speech_start") setSpeech("speaking");
       else if (event === "speech_cancel") setSpeech("waiting");
       else if (event === "speech_end" || event === "no_speech") stopWith(event);

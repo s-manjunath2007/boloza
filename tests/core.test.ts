@@ -36,7 +36,7 @@ describe("urgency rules", () => {
   it("is medium with one minor signal", () => expect(computeUrgency(["health_risk"], false).level).toBe("medium"));
   it("is high with flooding", () => expect(computeUrgency(["flooding"], false).level).toBe("high"));
   it("is high with three minor signals", () => expect(computeUrgency(["health_risk", "blocks_access"], true).level).toBe("high"));
-  it("is critical for open manholes", () => expect(computeUrgency(["open_pit_or_manhole"], false).level).toBe("critical"));
+  it("is high (never 'critical') for open manholes", () => expect(computeUrgency(["open_pit_or_manhole"], false).level).toBe("high"));
   it.each([
     ["2 months", true],
     ["3 weeks", true],

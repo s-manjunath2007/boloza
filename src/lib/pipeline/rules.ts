@@ -26,11 +26,16 @@ export const SIGNAL_WEIGHTS: Record<HazardSignal | "long_duration", number> = {
   long_duration: 1,
 };
 
+/** Signals that describe harm the citizen says has happened (as opposed to a risk or condition). */
+export const REPORTED_HARM: ReadonlySet<HazardSignal> = new Set(["injury_reported", "accident_reported"]);
+
 /**
- * - critical: any signal of weight 3 (live electrical hazard, open pit/manhole, injury)
- * - high:     any weight-2 signal, or total weight ≥ 3
- * - medium:   at least one signal
- * - low:      nothing beyond the problem itself
+ * Three levels, decided by transparent rules (never by the AI):
+ * - high:   a serious hazard (live electricity, open pit or manhole), reported injuries or
+ *           accidents, flooding — or several lesser factors together (total weight ≥ 3)
+ * - medium: at least one risk factor, such as darkness, a health risk or blocked access
+ * - low:    nothing beyond the inconvenience of the problem itself
+ * The reasons are kept so the UI can explain the level.
  */
 export function computeUrgency(signals: HazardSignal[], longDuration: boolean): Urgency {
   const reasons: Urgency["reasons"] = [...new Set(signals)];
@@ -38,8 +43,29 @@ export function computeUrgency(signals: HazardSignal[], longDuration: boolean): 
   const weights = reasons.map((r) => SIGNAL_WEIGHTS[r]);
   const max = Math.max(0, ...weights);
   const sum = weights.reduce((a, b) => a + b, 0);
-  const level: Urgency["level"] = max >= 3 ? "critical" : max >= 2 || sum >= 3 ? "high" : sum >= 1 ? "medium" : "low";
+  const level: Urgency["level"] = max >= 2 || sum >= 3 ? "high" : sum >= 1 ? "medium" : "low";
+  // Most important reason first, so the one-line explanation names it.
+  reasons.sort((a, b) => SIGNAL_WEIGHTS[b] - SIGNAL_WEIGHTS[a]);
   return { level, reasons, basis: "rules" };
+}
+
+const HIGHWAY = /(highway|expressway|\bnh[\s-]?\d+|\bsh[\s-]?\d+|ಹೆದ್ದಾರಿ|ಹೈವೇ|హైవే|జాతీయ రహదారి|हाईवे|हाइवे|राजमार्ग|एक्सप्रेसवे)/iu;
+
+/** Highways are often maintained by NHAI or the state PWD rather than the city corporation. */
+export function mentionsHighway(...texts: Array<string | null | undefined>): boolean {
+  return HIGHWAY.test(texts.filter(Boolean).join(" "));
+}
+
+const DURATION_UNIT_Q: Record<Lang, string> = {
+  en: "You said “{n}”. Is that {n} days, weeks, months or years?",
+  kn: "ನೀವು “{n}” ಎಂದಿರಿ. ಅದು {n} ದಿನಗಳೇ, ವಾರಗಳೇ, ತಿಂಗಳುಗಳೇ ಅಥವಾ ವರ್ಷಗಳೇ?",
+  te: "మీరు “{n}” అన్నారు. అది {n} రోజులా, వారాలా, నెలలా లేక సంవత్సరాలా?",
+  hi: "आपने “{n}” कहा। क्या यह {n} दिन, हफ़्ते, महीने या साल है?",
+};
+
+/** Follow-up when a duration answer is a bare number: Boloza never guesses the unit. */
+export function durationUnitQuestion(n: string, lang: Lang): string {
+  return DURATION_UNIT_Q[lang].replaceAll("{n}", n.trim());
 }
 
 const UNIT = {
@@ -116,7 +142,11 @@ export function findMissing(c: Complaint, category: CategoryDefinition | undefin
   const optionalAlreadyAsked = category.recommended.some(
     (f) => skipped.has(f) || (f !== "location" && c[f].source === "answered"),
   );
+  // A named location (e.g. "Reva University") already serves as the landmark; asking for one
+  // again is noise. Ask for the next recommended detail instead.
+  const namedPlace = Boolean(c.location.text) && c.location.source !== "gps";
   for (const f of category.recommended) {
+    if (f === "landmark" && namedPlace) continue;
     if (!hasValue(c, f)) {
       missing.push(f);
       if (!next && !optionalAlreadyAsked && !skipped.has(f)) next = ask(f, false);

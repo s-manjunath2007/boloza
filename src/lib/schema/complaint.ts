@@ -43,6 +43,7 @@ export const LocationSchema = z.object({
 export type ComplaintLocation = z.infer<typeof LocationSchema>;
 
 export const UrgencySchema = z.object({
+  /** Boloza now sets low, medium or high. "critical" is accepted only so older saved complaints still load. */
   level: z.enum(["low", "medium", "high", "critical"]),
   /** Machine-readable reasons; the UI renders them in the citizen's language. */
   reasons: z.array(z.enum(HAZARD_SIGNALS).or(z.literal("long_duration"))).max(20),
@@ -59,6 +60,15 @@ export const DepartmentSuggestionSchema = z.object({
   helpline: z.string().nullable(),
   verified_on: z.string(),
   note: z.string().nullable(),
+  /**
+   * How the authority was matched. Boloza has no ward-level jurisdiction data, so a match is a
+   * suggestion based on the city — never a confirmed jurisdiction.
+   *  - stated_city: the city was named in the citizen's words or answers
+   *  - map_city:    the city came from the address of the point chosen on the map
+   */
+  basis: z.enum(["stated_city", "map_city"]).default("stated_city"),
+  /** Extra caution shown with the suggestion. "highway": highways are often maintained by another agency. */
+  caveat: z.enum(["highway"]).nullable().default(null),
 });
 
 export const ProcessingEngineSchema = z.enum(["ai", "rules"]);
@@ -95,8 +105,15 @@ export const ComplaintSchema = z.object({
   input_mode: z.enum(["voice", "text"]),
   original_language: LangChoiceSchema,
   detected_language: LangSchema.nullable(),
-  /** English rendering for authorities, when the description is not in English. AI only. */
+  /** Professional English version of the complaint, when it is written in another language. AI only. */
   translated_text: z.string().max(5000).nullable(),
+  /** What the citizen asks the authority to do, phrased politely. Generated; editable. */
+  requested_action: z.string().trim().max(400).nullable().default(null),
+  /**
+   * Risk implied by the problem that the citizen did NOT report as having happened
+   * (e.g. "could make the road unsafe after dark"). Always shown labelled as an assessment.
+   */
+  potential_risk: z.string().trim().max(500).nullable().default(null),
   location: LocationSchema,
   landmark: FactSchema,
   duration: FactSchema,
@@ -126,6 +143,8 @@ export const ComplaintEditSchema = z
     subcategory: z.string().max(80).nullable(),
     title: z.string().trim().min(1).max(160),
     description: z.string().trim().min(1).max(4000),
+    requested_action: z.string().trim().max(400).nullable(),
+    potential_risk: z.string().trim().max(500).nullable(),
     location: LocationSchema,
     landmark: FactSchema,
     duration: FactSchema,
