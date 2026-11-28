@@ -1,12 +1,14 @@
--- Boloza on Supabase — schema, Row Level Security and private evidence storage.
+-- Boloza on Supabase — 1 of 2: tables, Row Level Security, privileges.
 --
--- Identity: every visitor gets a Supabase *anonymous* user (Auth → Sign In / Providers →
--- "Allow anonymous sign-ins"). Anonymous users have the `authenticated` role. Rows are owned by
--- auth.uid(); RLS makes every table and the evidence bucket visible only to its owner. The app
--- talks to Supabase from server routes using the visitor's own session — no secret key.
+-- Run this first (Dashboard → SQL Editor). It only creates objects in the `public` schema, which
+-- the SQL Editor's `postgres` role owns, so it does not depend on any Supabase-internal
+-- permissions. Storage (bucket + file policies) is in the second file.
 --
--- Safe to run more than once: nothing is dropped or truncated; tables, indexes, policies and
--- the bucket are created only if missing.
+-- Identity: every visitor is a Supabase *anonymous* user (Auth → Sign In / Providers →
+-- "Allow anonymous sign-ins"), which has the `authenticated` role. Rows are owned by auth.uid().
+--
+-- Safe to run more than once: nothing is dropped, truncated or overwritten; everything is
+-- created only if missing. The last statement prints a verification row.
 
 -- ---------------------------------------------------------------------------
 -- Tables
@@ -102,38 +104,34 @@ begin
     select * from (values
       -- complaints. External-submission states can only be written by a trusted backend
       -- integration (none exists yet), never by a visitor's session.
-      ('public', 'complaints', 'complaints: owner can read', $q$create policy "complaints: owner can read" on public.complaints for select to authenticated using (owner_id = (select auth.uid()))$q$),
-      ('public', 'complaints', 'complaints: owner can insert', $q$create policy "complaints: owner can insert" on public.complaints for insert to authenticated with check (owner_id = (select auth.uid()) and status not in ('submitted_externally','submission_failed'))$q$),
-      ('public', 'complaints', 'complaints: owner can update', $q$create policy "complaints: owner can update" on public.complaints for update to authenticated using (owner_id = (select auth.uid())) with check (owner_id = (select auth.uid()) and status not in ('submitted_externally','submission_failed'))$q$),
-      ('public', 'complaints', 'complaints: owner can delete', $q$create policy "complaints: owner can delete" on public.complaints for delete to authenticated using (owner_id = (select auth.uid()))$q$),
+      ('complaints', 'complaints: owner can read', $q$create policy "complaints: owner can read" on public.complaints for select to authenticated using (owner_id = (select auth.uid()))$q$),
+      ('complaints', 'complaints: owner can insert', $q$create policy "complaints: owner can insert" on public.complaints for insert to authenticated with check (owner_id = (select auth.uid()) and status not in ('submitted_externally','submission_failed'))$q$),
+      ('complaints', 'complaints: owner can update', $q$create policy "complaints: owner can update" on public.complaints for update to authenticated using (owner_id = (select auth.uid())) with check (owner_id = (select auth.uid()) and status not in ('submitted_externally','submission_failed'))$q$),
+      ('complaints', 'complaints: owner can delete', $q$create policy "complaints: owner can delete" on public.complaints for delete to authenticated using (owner_id = (select auth.uid()))$q$),
       -- events: read and append own history, only for own complaints
-      ('public', 'complaint_events', 'events: owner can read', $q$create policy "events: owner can read" on public.complaint_events for select to authenticated using (owner_id = (select auth.uid()))$q$),
-      ('public', 'complaint_events', 'events: owner can insert', $q$create policy "events: owner can insert" on public.complaint_events for insert to authenticated with check (owner_id = (select auth.uid()) and exists (select 1 from public.complaints c where c.id = complaint_id and c.owner_id = (select auth.uid())))$q$),
+      ('complaint_events', 'events: owner can read', $q$create policy "events: owner can read" on public.complaint_events for select to authenticated using (owner_id = (select auth.uid()))$q$),
+      ('complaint_events', 'events: owner can insert', $q$create policy "events: owner can insert" on public.complaint_events for insert to authenticated with check (owner_id = (select auth.uid()) and exists (select 1 from public.complaints c where c.id = complaint_id and c.owner_id = (select auth.uid())))$q$),
       -- evidence metadata: own rows, linkable only to own complaints, path inside own folder
-      ('public', 'complaint_evidence', 'evidence: owner can read', $q$create policy "evidence: owner can read" on public.complaint_evidence for select to authenticated using (owner_id = (select auth.uid()))$q$),
-      ('public', 'complaint_evidence', 'evidence: owner can insert', $q$create policy "evidence: owner can insert" on public.complaint_evidence for insert to authenticated with check (owner_id = (select auth.uid()) and (complaint_id is null or exists (select 1 from public.complaints c where c.id = complaint_id and c.owner_id = (select auth.uid()))))$q$),
-      ('public', 'complaint_evidence', 'evidence: owner can update', $q$create policy "evidence: owner can update" on public.complaint_evidence for update to authenticated using (owner_id = (select auth.uid())) with check (owner_id = (select auth.uid()) and (complaint_id is null or exists (select 1 from public.complaints c where c.id = complaint_id and c.owner_id = (select auth.uid()))))$q$),
-      ('public', 'complaint_evidence', 'evidence: owner can delete', $q$create policy "evidence: owner can delete" on public.complaint_evidence for delete to authenticated using (owner_id = (select auth.uid()))$q$),
-      -- storage: private bucket, <owner uuid>/<file>; no UPDATE policy, so objects can't be overwritten or moved
-      ('storage', 'objects', 'boloza evidence: owner can read', $q$create policy "boloza evidence: owner can read" on storage.objects for select to authenticated using (bucket_id = 'evidence' and (storage.foldername(name))[1] = (select auth.uid())::text)$q$),
-      ('storage', 'objects', 'boloza evidence: owner can upload', $q$create policy "boloza evidence: owner can upload" on storage.objects for insert to authenticated with check (bucket_id = 'evidence' and (storage.foldername(name))[1] = (select auth.uid())::text)$q$),
-      ('storage', 'objects', 'boloza evidence: owner can delete', $q$create policy "boloza evidence: owner can delete" on storage.objects for delete to authenticated using (bucket_id = 'evidence' and (storage.foldername(name))[1] = (select auth.uid())::text)$q$)
-    ) as t(schema_name, table_name, policy_name, ddl)
+      ('complaint_evidence', 'evidence: owner can read', $q$create policy "evidence: owner can read" on public.complaint_evidence for select to authenticated using (owner_id = (select auth.uid()))$q$),
+      ('complaint_evidence', 'evidence: owner can insert', $q$create policy "evidence: owner can insert" on public.complaint_evidence for insert to authenticated with check (owner_id = (select auth.uid()) and (complaint_id is null or exists (select 1 from public.complaints c where c.id = complaint_id and c.owner_id = (select auth.uid()))))$q$),
+      ('complaint_evidence', 'evidence: owner can update', $q$create policy "evidence: owner can update" on public.complaint_evidence for update to authenticated using (owner_id = (select auth.uid())) with check (owner_id = (select auth.uid()) and (complaint_id is null or exists (select 1 from public.complaints c where c.id = complaint_id and c.owner_id = (select auth.uid()))))$q$),
+      ('complaint_evidence', 'evidence: owner can delete', $q$create policy "evidence: owner can delete" on public.complaint_evidence for delete to authenticated using (owner_id = (select auth.uid()))$q$)
+    ) as t(table_name, policy_name, ddl)
   loop
-    if not exists (select 1 from pg_policies where schemaname = p.schema_name and tablename = p.table_name and policyname = p.policy_name) then
+    if not exists (select 1 from pg_policies where schemaname = 'public' and tablename = p.table_name and policyname = p.policy_name) then
       execute p.ddl;
     end if;
   end loop;
 end $$;
 
 -- ---------------------------------------------------------------------------
--- Private evidence bucket (5 MB, images only). Created if missing; if it already exists it is
--- forced private with the same limits. No objects are touched.
+-- Verification — expected: three table names, rls_on = 3, policies = 10, anon_grants = 0
 -- ---------------------------------------------------------------------------
 
-insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values ('evidence', 'evidence', false, 5242880, array['image/jpeg','image/png','image/webp'])
-on conflict (id) do update
-  set public = false,
-      file_size_limit = excluded.file_size_limit,
-      allowed_mime_types = excluded.allowed_mime_types;
+select
+  to_regclass('public.complaints')         as complaints,
+  to_regclass('public.complaint_events')   as complaint_events,
+  to_regclass('public.complaint_evidence') as complaint_evidence,
+  (select count(*) from pg_class where oid in ('public.complaints'::regclass, 'public.complaint_events'::regclass, 'public.complaint_evidence'::regclass) and relrowsecurity) as rls_on,
+  (select count(*) from pg_policies where schemaname = 'public' and tablename in ('complaints','complaint_events','complaint_evidence')) as policies,
+  (select count(*) from information_schema.role_table_grants where grantee = 'anon' and table_schema = 'public' and table_name in ('complaints','complaint_events','complaint_evidence')) as anon_grants;

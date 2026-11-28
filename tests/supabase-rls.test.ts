@@ -2,14 +2,31 @@
  * Supabase migration + Row Level Security tests.
  *
  * Runs supabase/migrations/*.sql on PGlite (real Postgres 17, in-process) with stand-ins for
- * Supabase's auth/storage schemas and anon/authenticated roles (tests/fixtures), then attacks it
- * from two anonymous users and from an unauthenticated client.
+ * hosted Supabase's role model (tests/fixtures): migrations run as a NON-superuser, like the
+ * Dashboard SQL Editor's `postgres` role, and `auth`/`storage` belong to internal admin roles.
+ * Then the schema is attacked from two anonymous users and from an unauthenticated client.
  */
 import { beforeAll, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 
-const MIGRATION = readFileSync("supabase/migrations/20261128120000_boloza_init.sql", "utf8");
+const INIT = readFileSync("supabase/migrations/20261128120000_boloza_init.sql", "utf8");
+const STORAGE = readFileSync("supabase/migrations/20261128120100_boloza_storage.sql", "utf8");
+
+/** Runs a migration file the way the SQL Editor does: as the non-superuser, in one transaction. */
+async function migrate(target: PGlite, sql: string) {
+  await target.exec("set role postgres_sim");
+  try {
+    await target.exec(`begin;
+${sql}
+;commit;`);
+  } catch (err) {
+    await target.exec("rollback").catch(() => undefined);
+    throw err;
+  } finally {
+    await target.exec("reset role");
+  }
+}
 const STUBS = readFileSync("tests/fixtures/supabase-stubs.sql", "utf8");
 
 const A = "11111111-1111-4111-8111-111111111111";
@@ -42,9 +59,14 @@ async function expectDenied(p: Promise<{ rows: unknown[]; affectedRows?: number 
 beforeAll(async () => {
   db = await PGlite.create();
   await db.exec(STUBS);
+  // Projects where the SQL Editor role may manage storage (bucket + policies created by SQL).
+  await db.exec("grant supabase_storage_admin to postgres_sim; grant insert, update on storage.buckets to postgres_sim;");
   await db.exec(`insert into auth.users values ('${A}'), ('${B}')`);
-  await db.exec(MIGRATION);
-  await db.exec(MIGRATION); // must be safe to run twice
+  for (let run = 0; run < 2; run++) {
+    // must be safe to run twice
+    await migrate(db, INIT);
+    await migrate(db, STORAGE);
+  }
   await as("authenticated", A, `insert into public.complaints (id, status, data) values ($1,'saved',$2)`, [CA, doc(CA)]);
   await as("authenticated", B, `insert into public.complaints (id, status, data) values ($1,'saved',$2)`, [CB, doc(CB)]);
 }, 60000);
@@ -137,5 +159,48 @@ describe("deletion", () => {
     const ph = await db.query<{ n: number }>(`select count(*)::int n from public.complaint_evidence where complaint_id is not null`);
     expect(ev.rows[0].n).toBe(0);
     expect(ph.rows[0].n).toBe(0);
+  });
+});
+
+describe("project where the SQL Editor role may NOT manage storage", () => {
+  let locked: PGlite;
+  beforeAll(async () => {
+    locked = await PGlite.create();
+    await locked.exec(STUBS);
+    await locked.exec(`insert into auth.users values ('${A}')`);
+  }, 60000);
+
+  it("the old single-file migration rolled back completely here (the reported failure)", async () => {
+    const OLD_STYLE = INIT + "\n" + `create policy "x" on storage.objects for select to authenticated using (true);`;
+    await expect(migrate(locked, OLD_STYLE)).rejects.toThrow(/must be owner of table objects/);
+    const r = await locked.query<{ t: string | null }>(`select to_regclass('public.complaints')::text t`);
+    expect(r.rows[0].t).toBeNull();
+  });
+
+  it("the core migration applies on its own", async () => {
+    await migrate(locked, INIT);
+    const r = await locked.query<{ n: number }>(`select count(*)::int n from pg_policies where schemaname='public' and tablename like 'complaint%'`);
+    expect(r.rows[0].n).toBe(10);
+  });
+
+  it("the storage migration finishes, reporting what it couldn't create", async () => {
+    await migrate(locked, STORAGE);
+    const b = await locked.query<{ n: number }>(`select count(*)::int n from storage.buckets where id='evidence'`);
+    const p = await locked.query<{ n: number }>(`select count(*)::int n from pg_policies where schemaname='storage' and policyname like 'boloza evidence:%'`);
+    expect(b.rows[0].n).toBe(0);
+    expect(p.rows[0].n).toBe(0);
+  });
+
+  it("fails closed: without the policies nobody can touch files", async () => {
+    // Create the bucket the way the Dashboard would (as the storage admin), still without policies.
+    await locked.exec(`insert into storage.buckets (id, name, public) values ('evidence','evidence',false)`);
+    await locked.exec("reset role");
+    await locked.query(`select set_config('request.jwt.claim.sub', $1, false)`, [A]);
+    await locked.exec("set role authenticated");
+    const err = await locked.query(`insert into storage.objects (bucket_id, name) values ('evidence', $1)`, [`${A}/p.jpg`]).then(() => null, (e: Error) => e);
+    const visible = await locked.query(`select * from storage.objects`);
+    await locked.exec("reset role");
+    expect(err?.message).toMatch(/row-level security/);
+    expect(visible.rows).toHaveLength(0);
   });
 });

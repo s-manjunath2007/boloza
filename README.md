@@ -119,8 +119,9 @@ Anything not verified is shown as "authority couldn't be verified" rather than g
 ## Supabase setup
 1. Create a project at supabase.com.
 2. **Authentication → Sign In / Providers → Allow anonymous sign-ins: ON.** (Recommended: enable CAPTCHA protection for anonymous sign-ins under Auth → Attack Protection.)
-3. **SQL Editor → New query →** paste `supabase/migrations/20261128120000_boloza_init.sql` → Run. It creates the tables, RLS policies and the private `evidence` bucket. (Or `supabase db push` with the Supabase CLI.)
-4. **Project Settings → API Keys:** copy the Project URL and the publishable key into `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`. No secret key is needed.
+3. **SQL Editor → New query →** paste all of `supabase/migrations/20261128120000_boloza_init.sql` → Run. It creates the tables, privileges and RLS policies, and ends with a verification row (expected: three table names, `rls_on = 3`, `policies = 10`, `anon_grants = 0`).
+4. **New query →** paste all of `supabase/migrations/20261128120100_boloza_storage.sql` → Run. It creates the private `evidence` bucket and the per-visitor file policies (expected: `bucket_exists = true`, `bucket_public = false`, `storage_policies = 3`). On projects where the SQL Editor role may not change Supabase's storage tables, it finishes with a warning instead; create the bucket and/or the three policies in **Storage** using the definitions in the file. Until the policies exist, nobody can access files (fails closed).
+5. **Project Settings → API Keys:** copy the Project URL and the publishable key into `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`. No secret key is needed.
 
 ## Vercel deployment
 1. Push the repository to GitHub and import it in Vercel (framework: Next.js, build `next build`, no output override).
@@ -145,7 +146,7 @@ src/lib/geo/          Nominatim + Overpass client (server only)
 src/lib/store/        Supabase, Postgres and file stores behind one interface
 src/lib/taxonomy/     categories, hazard keywords
 src/lib/departments/  verified authority directory
-supabase/migrations/  Supabase schema, RLS, storage policies
+supabase/migrations/  Supabase schema + RLS (init) and private storage (storage), applied in order
 db/migrations/        generic Postgres schema (Docker)
 public/brand/         official logo variants (extracted from the supplied artwork, unaltered)
 tests/                Vitest suites (live provider suite opt-in)
