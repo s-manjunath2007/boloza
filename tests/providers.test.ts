@@ -104,7 +104,7 @@ describe("Sarvam adapter", () => {
   it("sends language_code=unknown for auto and maps the detected language", async () => {
     const f = vi.fn(async (_u: string | URL | Request, _i?: RequestInit) => json({ request_id: "r", transcript: " ನಮಸ್ಕಾರ ", language_code: "kn-IN" }));
     const out = await sarvam(f as unknown as typeof fetch).transcribe(new Blob([new Uint8Array(10)], { type: "audio/webm" }), "a.webm", "auto");
-    expect(out).toEqual({ transcript: "ನಮಸ್ಕಾರ", language: "kn", provider: "Sarvam AI" });
+    expect(out).toEqual({ transcript: "ನಮಸ್ಕಾರ", language: "kn", confidence: null, provider: "Sarvam AI" });
     const init = f.mock.calls[0][1]!;
     expect((init.headers as Record<string, string>)["api-subscription-key"]).toBe("k");
     const form = init.body as FormData;

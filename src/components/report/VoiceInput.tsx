@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useApp } from "@/components/AppProvider";
 import { MAX_SECONDS, useRecorder } from "./useRecorder";
-import type { Lang } from "@/lib/languages";
+import { LANGUAGE_META, type Lang } from "@/lib/languages";
 import { transcribeFailure, type TranscribeFailure } from "@/lib/audio";
 import type { MessageKey } from "@/lib/i18n/messages";
 
@@ -88,18 +88,23 @@ export function VoiceInput({
   /** id of the text field the "Type instead" button focuses — typing always works without voice. */
   typeTarget?: string;
 }) {
-  const { t, choice, status } = useApp();
+  const { t, status } = useApp();
   const [phase, setPhase] = useState<Phase>("idle");
   const [lastBlob, setLastBlob] = useState<Blob | null>(null);
   const [failure, setFailure] = useState<TranscribeFailure>("failed");
+  const [detected, setDetected] = useState<{ lang: Lang; confidence: number | null } | null>(null);
 
   const transcribe = useCallback(
     async (blob: Blob) => {
       setLastBlob(blob);
       setPhase("transcribing");
+      setDetected(null);
       const fd = new FormData();
       fd.append("audio", blob, "recording");
-      fd.append("language", choice);
+      // Always let the speech service identify the spoken language (Kannada, Telugu, Hindi,
+      // English or a code-mix). The interface language is a display preference only: a citizen
+      // using the app in English may well speak Kannada.
+      fd.append("language", "auto");
       let res: Response;
       try {
         res = await fetch("/api/transcribe", { method: "POST", body: fd });
@@ -115,10 +120,12 @@ export function VoiceInput({
         setPhase("failed");
         return;
       }
-      onTranscript(transcript, json.language ?? null);
+      const lang: Lang | null = json.language in LANGUAGE_META ? json.language : null;
+      setDetected(lang ? { lang, confidence: typeof json.confidence === "number" ? json.confidence : null } : null);
+      onTranscript(transcript, lang);
       setPhase("done");
     },
-    [choice, onTranscript],
+    [onTranscript],
   );
 
   const rec = useRecorder(transcribe);
@@ -154,7 +161,13 @@ export function VoiceInput({
   if (unavailable) message = { text: t("voice.unavailable") };
   else if (rec.error) message = { text: t(MIC_MESSAGE[rec.error] ?? "voice.unsupported"), tone: "error" };
   else if (phase === "failed") message = { text: t(FAILURE_MESSAGE[failure]), tone: "error" };
-  else if (phase === "done") message = { text: t("voice.done"), tone: "success" };
+  else if (phase === "done") {
+    const sure = detected && (detected.confidence === null || detected.confidence >= 0.6);
+    const lead = detected
+      ? t(sure ? "voice.detected" : "voice.detectedUnsure", { lang: `${LANGUAGE_META[detected.lang].native}${detected.lang === "en" ? "" : ` (${LANGUAGE_META[detected.lang].english})`}` })
+      : null;
+    message = { text: lead ? `${lead} ${t("voice.done")}` : t("voice.done"), tone: "success" };
+  }
   const showTypeInstead = unavailable || message?.tone === "error";
   const typeInstead = () => {
     const el = document.getElementById(typeTarget);
@@ -164,12 +177,18 @@ export function VoiceInput({
     }
   };
 
+  // Every state below reflects a real event: the permission prompt, the detector hearing (or not
+  // yet hearing) speech, the upload, the speech service's answer.
   const statusText = recording
-    ? t("voice.listening")
+    ? rec.speech === "speaking"
+      ? t("voice.hearing")
+      : rec.speech === "waiting"
+        ? t("voice.listeningStart")
+        : t("voice.listeningManual")
     : rec.state === "requesting"
       ? t("voice.requesting")
       : phase === "transcribing"
-        ? t("voice.transcribing")
+        ? t("voice.transcribingAuto")
         : compact
           ? t("clarify.answer")
           : t("voice.hint");
@@ -181,6 +200,7 @@ export function VoiceInput({
         type="button"
         className="mic-btn"
         data-state={recording ? "recording" : "idle"}
+        data-speech={recording ? rec.speech : undefined}
         style={compact ? { width: 48, height: 48 } : undefined}
         onClick={handleClick}
         disabled={unavailable || rec.state === "requesting" || phase === "transcribing"}
@@ -199,6 +219,7 @@ export function VoiceInput({
             </span>
           )}
         </div>
+        {recording && rec.speech !== "off" && !compact && <p className="help" style={{ margin: 0 }}>{t("voice.autoStopHint")}</p>}
         {!compact && <Waveform levels={rec.levels} active={recording} />}
         {message && (
           <p className="voice-msg" data-tone={message.tone} role={message.tone === "error" ? "alert" : undefined}>

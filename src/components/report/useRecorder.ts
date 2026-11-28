@@ -2,9 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { classifyCapture, frameRms, micErrorFromException, type MicError } from "@/lib/audio";
+import { VoiceActivityDetector } from "@/lib/vad";
 
 export type RecorderState = "idle" | "requesting" | "recording" | "stopped";
 export type RecorderError = MicError | "silent" | "too_short" | "empty" | null;
+/** What the voice activity detector currently hears. "off" = no level meter, so no auto-stop. */
+export type SpeechState = "off" | "waiting" | "speaking";
+export type StopReason = "manual" | "speech_end" | "no_speech" | "limit" | "interrupted";
 
 export const MAX_SECONDS = 30;
 const HISTORY = 96;
@@ -29,11 +33,18 @@ const audioContextCtor = (): AudioContextCtor | undefined =>
  * The AudioContext is created synchronously inside the tap (before the permission prompt) and
  * explicitly resumed, because browsers start a context created outside a user gesture in the
  * "suspended" state, and a suspended analyser reads all zeros.
+ *
+ * Voice activity detection stops the recording by itself shortly after the citizen finishes
+ * speaking; the stop button always works too. The microphone is only opened by `start()`, which
+ * the UI calls from an explicit tap.
  */
 export function useRecorder(onComplete: (blob: Blob) => void) {
   const [state, setState] = useState<RecorderState>("idle");
   const [error, setError] = useState<RecorderError>(null);
   const [elapsed, setElapsed] = useState(0);
+  const [speech, setSpeech] = useState<SpeechState>("off");
+  const [stopReason, setStopReason] = useState<StopReason | null>(null);
+  const reason = useRef<StopReason>("manual");
   const levels = useRef<number[]>(new Array(HISTORY).fill(0));
   const stream = useRef<MediaStream | null>(null);
   const ctx = useRef<AudioContext | null>(null);
@@ -65,12 +76,18 @@ export function useRecorder(onComplete: (blob: Blob) => void) {
     [cleanup],
   );
 
-  const stop = useCallback(() => {
-    if (recorder.current && recorder.current.state !== "inactive") recorder.current.stop();
+  const stopWith = useCallback((why: StopReason) => {
+    if (recorder.current && recorder.current.state !== "inactive") {
+      reason.current = why;
+      recorder.current.stop();
+    }
   }, []);
+  const stop = useCallback(() => stopWith("manual"), [stopWith]);
 
   const start = useCallback(async () => {
     setError(null);
+    setStopReason(null);
+    setSpeech("off");
     if (typeof window === "undefined" || typeof MediaRecorder === "undefined") {
       setError("unsupported");
       return;
@@ -121,7 +138,7 @@ export function useRecorder(onComplete: (blob: Blob) => void) {
       try {
         if (audioCtx.state === "suspended") await audioCtx.resume();
         analyser = audioCtx.createAnalyser();
-        analyser.fftSize = 1024;
+        analyser.fftSize = 2048; // ≈43 ms at 48 kHz — one frame per 50 ms sample
         audioCtx.createMediaStreamSource(media).connect(analyser);
         buf = new Float32Array(analyser.fftSize);
       } catch {
@@ -149,6 +166,8 @@ export function useRecorder(onComplete: (blob: Blob) => void) {
       const durationMs = performance.now() - startedAt;
       cleanup();
       setState("stopped");
+      setSpeech("off");
+      setStopReason(reason.current);
       const blob = new Blob(chunks, { type: rec.mimeType || mimeType || "audio/webm" });
       const verdict = classifyCapture({ durationMs, bytes: blob.size, peakRms: peak, meterRunning: meterRan });
       if (verdict !== "ok") {
@@ -157,20 +176,29 @@ export function useRecorder(onComplete: (blob: Blob) => void) {
       }
       onCompleteRef.current(blob);
     };
-    rec.onerror = () => stop();
+    rec.onerror = () => stopWith("interrupted");
     // If the microphone disappears mid-recording (unplugged, taken by a call), finish what we have.
-    track.addEventListener("ended", () => stop());
+    track.addEventListener("ended", () => stopWith("interrupted"));
 
     levels.current = new Array(HISTORY).fill(0);
     setElapsed(0);
+    reason.current = "manual";
+    const vad = analyser ? new VoiceActivityDetector() : null;
+    let shownSecond = 0;
     rec.start(250);
     setState("recording");
+    setSpeech(vad ? "waiting" : "off");
 
     // Timers, not requestAnimationFrame: rAF pauses in background tabs and with the screen locked,
     // which previously also stopped the 30-second limit.
-    timers.current.limit = window.setTimeout(stop, MAX_SECONDS * 1000);
+    timers.current.limit = window.setTimeout(() => stopWith("limit"), MAX_SECONDS * 1000);
     timers.current.sample = window.setInterval(() => {
-      setElapsed(Math.min(MAX_SECONDS, Math.floor((performance.now() - startedAt) / 1000)));
+      const t = performance.now() - startedAt;
+      const second = Math.min(MAX_SECONDS, Math.floor(t / 1000));
+      if (second !== shownSecond) {
+        shownSecond = second;
+        setElapsed(second); // re-render once a second, not on every frame (low-end devices)
+      }
       if (!analyser || !buf || audioCtx?.state !== "running") return;
       meterRan = true;
       analyser.getFloatTimeDomainData(buf);
@@ -178,15 +206,21 @@ export function useRecorder(onComplete: (blob: Blob) => void) {
       peak = Math.max(peak ?? 0, rms);
       levels.current.push(rms);
       levels.current.shift();
+      const event = vad?.push(rms, t);
+      if (event === "speech_start") setSpeech("speaking");
+      else if (event === "speech_cancel") setSpeech("waiting");
+      else if (event === "speech_end" || event === "no_speech") stopWith(event);
     }, SAMPLE_MS);
-  }, [cleanup, stop]);
+  }, [cleanup, stopWith]);
 
   const reset = useCallback(() => {
     setError(null);
     setState("idle");
     setElapsed(0);
+    setSpeech("off");
+    setStopReason(null);
     levels.current = new Array(HISTORY).fill(0);
   }, []);
 
-  return { state, error, elapsed, levels, start, stop, reset };
+  return { state, error, elapsed, levels, speech, stopReason, start, stop, reset };
 }

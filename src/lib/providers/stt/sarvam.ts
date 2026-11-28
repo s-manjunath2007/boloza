@@ -5,6 +5,8 @@ import { sttAudioType } from "@/lib/audio";
 export interface TranscriptionResult {
   transcript: string;
   language: Lang | null;
+  /** The speech service's confidence in the detected language (0–1), when it reports one. */
+  confidence: number | null;
   provider: string;
 }
 
@@ -24,7 +26,8 @@ export interface SarvamOptions {
 
 /**
  * Sarvam AI speech-to-text (POST /speech-to-text, multipart). Supports kn-IN, te-IN, hi-IN, en-IN;
- * language_code "unknown" asks Sarvam to detect the language. The REST endpoint is meant for short
+ * language_code "unknown" asks Sarvam to detect the language (verified for Kannada, Telugu, Hindi,
+ * English and code-mixed Kannada/Telugu/Hindi + English; it returns language_probability too). The REST endpoint is meant for short
  * clips (under ~30 s), which is why the recorder caps recordings at 30 seconds.
  */
 export class SarvamSpeechProvider implements SpeechToTextProvider {
@@ -48,7 +51,7 @@ export class SarvamSpeechProvider implements SpeechToTextProvider {
       { method: "POST", headers: { "api-subscription-key": this.opts.apiKey }, body: form },
       { provider: this.name, timeoutMs: this.opts.timeoutMs, fetchImpl: this.opts.fetchImpl },
     );
-    let json: { transcript?: unknown; language_code?: unknown };
+    let json: { transcript?: unknown; language_code?: unknown; language_probability?: unknown };
     try {
       json = await res.json();
     } catch {
@@ -60,6 +63,7 @@ export class SarvamSpeechProvider implements SpeechToTextProvider {
     return {
       transcript: json.transcript.trim(),
       language: fromBcp47(typeof json.language_code === "string" ? json.language_code : null),
+      confidence: typeof json.language_probability === "number" && Number.isFinite(json.language_probability) ? json.language_probability : null,
       provider: this.name,
     };
   }

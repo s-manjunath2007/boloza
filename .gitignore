@@ -20,3 +20,6 @@ supabase/.temp/
 *.p12
 credentials*.json
 service-account*.json
+
+# Local browser-automation output (test recordings, console logs)
+.playwright-mcp/
