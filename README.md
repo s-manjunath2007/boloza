@@ -219,7 +219,9 @@ With no variables set, Boloza runs in demo mode: keyword rules instead of AI, vo
 docker compose up --build
 ```
 
-Starts the app with a bundled PostgreSQL and applies migrations on start. On Windows, Docker Desktop requires WSL 2.
+Starts the app with a bundled PostgreSQL and applies migrations on start. When the logs show `Ready`, open **http://localhost:3000**. On Windows, Docker Desktop requires WSL 2.
+
+No API keys or `.env` file are needed: without them Boloza runs in a clearly labelled demo mode (typing, rule-based complaints, saving and history). To enable AI writing and voice input, copy `.env.example` to `.env`, add `GROQ_API_KEY` and `SARVAM_API_KEY`, and run the command again.
 
 ## Environment variables
 
